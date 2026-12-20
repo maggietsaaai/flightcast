@@ -37,5 +37,5 @@ and 12 METAR features per airport.
 cd site && python3 -m http.server 8000   # open http://localhost:8000
 ```
 
-Data: BTS Reporting Carrier On-Time Performance; IEM ASOS/METAR. Map © OpenStreetMap, © CARTO.
+Data: BTS Reporting Carrier On-Time Performance; IEM ASOS/METAR. Map © OpenStreetMap contributors.
 CS 441 Applied Machine Learning, UIUC.

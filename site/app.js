@@ -33,10 +33,8 @@
   }
 
   // ---------------- theme ----------------
-  const TILES = {
-    light: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    dark: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-  };
+  // OpenStreetMap standard tiles (free, attribution required). Night mode darkens them with a CSS filter.
+  const TILES = { light: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", dark: "https://tile.openstreetmap.org/{z}/{x}/{y}.png" };
   let tiles;
   const theme = () => document.documentElement.dataset.theme || "light";
   const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -402,8 +400,8 @@
     map = L.map("map", { zoomControl: false, attributionControl: true, worldCopyJump: true }).setView([39, -96], 4);
     L.control.zoom({ position: "bottomleft" }).addTo(map);
     tiles = L.tileLayer(TILES[theme()], {
-      maxZoom: 18, subdomains: "abcd",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
     layer = L.layerGroup().addTo(map);
   }

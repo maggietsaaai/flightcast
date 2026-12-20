@@ -248,6 +248,9 @@ body { transition: background .2s, color .2s; }
 .fact .v { font-weight: 700; font-size: 15px; margin-top: 1px; }
 .fine { font-size: 11.5px; color: var(--ink-3); margin-top: 14px; line-height: 1.45; }
 
+/* map tiles: soften OSM colors by day, invert them by night */
+.leaflet-tile-pane { filter: grayscale(.85) brightness(1.04) contrast(.92); }
+:root[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.9) brightness(.85) contrast(.9); }
 /* map markers */
 .leaflet-container { background: var(--soft) !important; }
 :root[data-theme="dark"] .leaflet-control-zoom a { background: var(--surface); color: var(--ink); border-color: var(--line); }
