@@ -8,7 +8,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111'/%3E%3Cpath d='M7 18l18-7-6 13-3-5z' fill='%233355ff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="vendor/gesture/leaflet-gesture-handling.min.css">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 <script>
   // Pick the theme before first paint: saved choice, else the system setting.
   (function () {
@@ -154,6 +154,7 @@
             <li><b>Delay estimate:</b> LightGBM with an L1 (absolute-error) objective, so it predicts the <i>median</i> arrival delay. Test MAE 25.45 min vs. 29.42 for the linear-regression baseline (−13.5%) and 26.74 for always guessing the median.</li>
             <li><b>1h+ delay chance:</b> LightGBM binary classifier. Test AUC (Area Under the ROC Curve) 0.717; precision in the riskiest 5% of flights 29.3% (3.4× lift).</li>
             <li>Day-clustered bootstrap, 95% CI of the MAE gain over the median guess: 1.17–1.41 min.</li>
+            <li><b>Why L1 and not Huber?</b> With the same features, split and 300-round budget, Huber (δ = 5 min, best of 5/15/30/60 on validation) scored test MAE 25.58 vs. 25.45 for L1, worse by 0.13 min (95% CI 0.10–0.15). It was also slightly worse on RMSE (62.86 vs. 62.67) and in bad weather.</li>
           </ul>
           <h4>Features</h4>
           <ul>
@@ -180,7 +181,7 @@
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/gesture/leaflet-gesture-handling.min.js"></script>
-<script src="gbm.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="gbm.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
