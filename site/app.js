@@ -51,7 +51,9 @@
 
   // ---------------- data ----------------
   async function load() {
-    const get = (p) => fetch(p).then((r) => { if (!r.ok) throw new Error(p); return r.json(); });
+    let done = 0; const total = 6;
+    const get = (p) => fetch(p).then((r) => { if (!r.ok) throw new Error(p); return r.json(); })
+      .then((j) => { done++; const el = document.querySelector("#loader span"); if (el && done <= total) el.textContent = `Loading model… ${Math.round((done / total) * 100)}%`; return j; });
     [D, M_DELAY, M_RISK, LIN, CLIMATE, RESULTS] = await Promise.all([get("data/lookups.json"), get("data/model_delay.json"),
       get("data/model_risk60.json"), get("data/model_linear.json"), get("data/climate.json"), get("data/results.json")]);
     get("data/flights.json").then((f) => { D.flights = f.flights; if (state.origin && state.dest && !$("#app").classList.contains("hidden")) { state.sel = null; render(); } }).catch(() => {});
