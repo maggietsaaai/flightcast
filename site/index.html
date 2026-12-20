@@ -5,9 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FlightCast — Will my flight arrive late?</title>
 <meta name="description" content="Predict US domestic flight arrival delays with a LightGBM model trained on 12M BTS flights.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111'/%3E%3Cpath d='M7 18l18-7-6 13-3-5z' fill='%23ff5a4e'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111'/%3E%3Cpath d='M7 18l18-7-6 13-3-5z' fill='%233355ff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="styles.css">
+<script>
+  // Pick the theme before first paint: saved choice, else the system setting.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("fc-theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
 </head>
 <body>
 <header class="nav">
@@ -15,11 +24,17 @@
     <span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M7 18l18-7-6 13-3-5z"/></svg></span>
     FlightCast
   </a>
-  <nav class="nav-links">
-    <a href="#how">How it works</a>
-    <a href="#model">Model</a>
-    <a href="https://www.transtats.bts.gov/" target="_blank" rel="noopener">Data</a>
-  </nav>
+  <div class="nav-right">
+    <nav class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#model">Model</a>
+      <a href="https://www.transtats.bts.gov/" target="_blank" rel="noopener">Data</a>
+    </nav>
+    <button class="theme" id="theme" type="button" aria-label="Switch between day and night mode" title="Day / night">
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+      <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    </button>
+  </div>
 </header>
 
 <section class="hero" id="hero">
