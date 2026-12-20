@@ -5,6 +5,10 @@
   const state = { origin: null, dest: null, carrier: null, wxO: "clear", wxD: "clear" };
   let D, M_DELAY, M_RISK, map, layer;
 
+  // Optional airline logos: drop image files you have the right to use into site/logos/ and list them here,
+  // e.g. DL: "logos/DL.svg". Airlines without an entry get a generic tail-fin icon in a neutral color.
+  const LOGOS = {};
+
   const COLORS = { AA: "#0078d2", AS: "#01426a", B6: "#003876", DL: "#c8102e", F9: "#2b7a3d", G4: "#f58025",
     HA: "#7b2d8e", MQ: "#4f7fbf", NK: "#b8a600", OH: "#5c8ac7", OO: "#3c4f6b", UA: "#1a3e8c", WN: "#e0a100", YX: "#5a6b7a" };
 
@@ -19,6 +23,30 @@
     fog:    { ic: "🌫️", label: "Fog",          v: [48, 4, 0.5, 300, 0, 0, 0, 0, 0, 1, 0, 1] },
     wind:   { ic: "💨", label: "Windy",  v: [58, 34, 10, 6000, 0, 0, 0, 0, 0, 0, 0, 1] },
   };
+
+  function badge(code) {
+    if (LOGOS[code]) return `<div class="badge"><img src="${LOGOS[code]}" alt="${D.carriers[code]}"></div>`;
+    const col = COLORS[code] || "#6b7280";
+    return `<div class="badge"><svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 21h14l-2.2-4.2L9.5 3.2c-.4-.8-1.6-.6-1.7.3L6.6 15.5 5 21z" fill="${col}"/>
+      <path d="M8.3 12.2l7.4 2.9" style="stroke:var(--surface)" stroke-width="1.3" stroke-linecap="round" opacity=".85"/></svg></div>`;
+  }
+
+  // ---------------- theme ----------------
+  const TILES = {
+    light: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+    dark: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+  };
+  let tiles;
+  const theme = () => document.documentElement.dataset.theme || "light";
+  const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  function setTheme(t) {
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem("fc-theme", t); } catch (e) {}
+    if (tiles) tiles.setUrl(TILES[t]);
+    if (layer && state.origin && state.dest && D) drawRoute(false);
+  }
+  document.getElementById("theme").addEventListener("click", () => setTheme(theme() === "dark" ? "light" : "dark"));
 
   const fmtHour = (h) => { const a = h % 12 === 0 ? 12 : h % 12; return `${a} ${h < 12 ? "AM" : "PM"}`; };
   const fmtNum = (n) => n.toLocaleString("en-US");
@@ -190,7 +218,7 @@
     $("#opt-count").textContent = `${opts.length} airline${opts.length > 1 ? "s" : ""} · sorted by risk`;
     $("#options").innerHTML = opts.map((o, i) => `
       <div class="opt ${o.carrier === state.carrier ? "sel" : ""}" data-c="${o.carrier}">
-        <div class="badge" style="background:${COLORS[o.carrier] || "#555"}">${o.carrier}</div>
+        ${badge(o.carrier)}
         <div>
           <div class="opt-name">${D.carriers[o.carrier]}${i === 0 && opts.length > 1 ? `<span class="tag-best">Lowest risk</span>` : ""}</div>
           <div class="opt-meta">${Math.floor(o.elapsed / 60)}h ${Math.round(o.elapsed % 60)}m scheduled · ${fmtNum(o.n)} flights in data${o.last < "2026-01-01" ? " · not flown in 2026" : ""}</div>
@@ -245,7 +273,7 @@
     const big = Math.round(o.delay);
     $("#card").innerHTML = `
       <div class="card-top">
-        <div class="badge" style="background:${COLORS[o.carrier] || "#555"}">${o.carrier}</div>
+        ${badge(o.carrier)}
         <div><div class="card-air">${D.carriers[o.carrier]}</div>
         <div class="card-when">${origin} → ${dest} · departs ${fmtHour(hour)}</div></div>
       </div>
@@ -284,7 +312,7 @@
   function initMap() {
     map = L.map("map", { zoomControl: false, attributionControl: true, worldCopyJump: true }).setView([39, -96], 4);
     L.control.zoom({ position: "bottomleft" }).addTo(map);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+    tiles = L.tileLayer(TILES[theme()], {
       maxZoom: 18, subdomains: "abcd",
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
     }).addTo(map);
@@ -311,14 +339,15 @@
     return pts;
   }
 
-  function drawRoute() {
+  function drawRoute(fit = true) {
     layer.clearLayers();
     const a = D.airports[state.origin], b = D.airports[state.dest];
     const pts = arc(a, b);
-    L.polyline(pts, { color: "#16171a", weight: 3, opacity: 0.85, dashArray: "1 8", lineCap: "round" }).addTo(layer);
-    L.polyline(pts, { color: "#ff5a4e", weight: 3, opacity: 0.9 }).addTo(layer);
+    L.polyline(pts, { color: cssVar("--accent"), weight: 9, opacity: 0.15 }).addTo(layer);
+    L.polyline(pts, { color: cssVar("--accent"), weight: 3, opacity: 0.95 }).addTo(layer);
     const pin = (p, code, cls) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: "", html: `<span class="apt-pin ${cls}">${code}</span>`, iconSize: [0, 0] }) }).addTo(layer);
     pin(a, state.origin, ""); pin(pts[pts.length - 1] && { lat: pts[pts.length - 1][0], lon: pts[pts.length - 1][1] }, state.dest, "dst");
+    if (!fit) return;
     const wide = window.innerWidth > 860;
     map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [60, 60], paddingBottomRight: [wide ? 460 : 40, 60], maxZoom: 7 });
   }
