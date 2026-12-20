@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlightCast — Will my flight arrive late?</title>
+<meta name="description" content="Predict US domestic flight arrival delays with a LightGBM model trained on 12M BTS flights.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111'/%3E%3Cpath d='M7 18l18-7-6 13-3-5z' fill='%23ff5a4e'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="./">
+    <span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M7 18l18-7-6 13-3-5z"/></svg></span>
+    FlightCast
+  </a>
+  <nav class="nav-links">
+    <a href="#how">How it works</a>
+    <a href="#model">Model</a>
+    <a href="https://www.transtats.bts.gov/" target="_blank" rel="noopener">Data</a>
+  </nav>
+</header>
+
+<section class="hero" id="hero">
+  <h1>Will your flight land on time?</h1>
+  <p class="sub">Arrival-delay forecasts for US domestic flights. The model was trained on 12 million flights and runs in your browser.</p>
+
+  <form class="search" id="search" autocomplete="off">
+    <div class="field" data-field="origin">
+      <label>From</label>
+      <input id="origin" placeholder="City or airport" spellcheck="false">
+      <div class="dropdown" id="origin-dd"></div>
+    </div>
+    <button type="button" class="swap" id="swap" title="Swap airports" aria-label="Swap airports">
+      <svg viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>
+    </button>
+    <div class="field" data-field="dest">
+      <label>To</label>
+      <input id="dest" placeholder="City or airport" spellcheck="false">
+      <div class="dropdown" id="dest-dd"></div>
+    </div>
+    <div class="divider"></div>
+    <div class="field small">
+      <label>Date</label>
+      <input id="date" type="date">
+    </div>
+    <div class="divider"></div>
+    <div class="field small">
+      <label>Departs</label>
+      <select id="hour"></select>
+    </div>
+    <button class="go" type="submit" aria-label="Search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <span>Search</span>
+    </button>
+  </form>
+
+  <div class="quick" id="quick"></div>
+</section>
+
+<main class="app hidden" id="app">
+  <aside class="panel">
+    <div class="panel-head">
+      <div>
+        <div class="route-title" id="route-title"></div>
+        <div class="route-sub" id="route-sub"></div>
+      </div>
+    </div>
+
+    <div class="wx">
+      <div class="wx-row">
+        <span class="wx-label" id="wx-o-label">Weather at origin</span>
+        <div class="chips" id="wx-o"></div>
+      </div>
+      <div class="wx-row">
+        <span class="wx-label" id="wx-d-label">Weather at destination</span>
+        <div class="chips" id="wx-d"></div>
+      </div>
+      <p class="hint">Conditions observed 2 hours before departure, the same input the model was trained on.</p>
+    </div>
+
+    <div class="options-head">
+      <span>Airlines on this route</span>
+      <span class="muted" id="opt-count"></span>
+    </div>
+    <div class="options" id="options"></div>
+  </aside>
+
+  <section class="stage">
+    <div id="map"></div>
+    <div class="card" id="card"></div>
+  </section>
+</main>
+
+<section class="info" id="how">
+  <div class="info-grid">
+    <div>
+      <div class="step">1</div>
+      <h3>Pick a route</h3>
+      <p>Choose any two of the 350+ airports in the Bureau of Transportation Statistics on-time data, with a date and a departure hour.</p>
+    </div>
+    <div>
+      <div class="step">2</div>
+      <h3>Set the weather</h3>
+      <p>Tell the model what METAR reports showed at each airport 2 hours before departure: clear, rain, thunderstorms, snow, fog or wind.</p>
+    </div>
+    <div>
+      <div class="step">3</div>
+      <h3>Compare airlines and times</h3>
+      <p>Every airline on the route is scored, and the hour-by-hour chart shows when the risk of a late arrival is lowest.</p>
+    </div>
+  </div>
+</section>
+
+<section class="model" id="model">
+  <div class="model-inner">
+    <h2>Under the hood</h2>
+    <p class="lead">Two LightGBM models trained on 5.5M flights from 2025 and tested once on 5.2M flights from 2026. Everything below is measured on that 2026 test set.</p>
+    <div class="stats">
+      <div class="stat"><div class="num">25.5<span>min</span></div><div class="lbl">Test MAE of the delay model (L1 objective)</div></div>
+      <div class="stat"><div class="num">−13.5<span>%</span></div><div class="lbl">MAE vs. the linear-regression baseline (29.4 min)</div></div>
+      <div class="stat"><div class="num">0.717</div><div class="lbl">AUC of the ≥60 min classifier</div></div>
+      <div class="stat"><div class="num">3.4<span>×</span></div><div class="lbl">Lift: precision in the riskiest 5% of flights</div></div>
+    </div>
+    <div class="model-cols">
+      <div>
+        <h4>Features</h4>
+        <ul>
+          <li>Airline, origin, destination, month, weekday, departure hour, distance, scheduled block time</li>
+          <li>Out-of-fold target encodings for route, airline, airports, origin × hour and airline × month</li>
+          <li>Hourly METAR weather at both airports, 2 hours before departure: temperature, wind, visibility, ceiling, precipitation, thunderstorm, snow, freezing, rain, fog</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Read the numbers honestly</h4>
+        <ul>
+          <li>The delay model predicts the <b>median</b> outcome. Most flights arrive early, so a typical prediction is a few minutes early.</li>
+          <li>Big delays come from things a schedule can't show, like crew, aircraft rotation and air traffic control. The ≥60 min probability is the more useful signal.</li>
+          <li>Against simply guessing the median, the model wins by 1.3 min on MAE (day-clustered bootstrap 95% CI: 1.2–1.4).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  FlightCast · CS 441 Applied Machine Learning, UIUC · Data: BTS Reporting Carrier On-Time Performance (2025-01 to 2026-09), IEM ASOS/METAR · Not affiliated with any airline.
+</footer>
+
+<div class="loader" id="loader"><div class="spinner"></div><span>Loading model…</span></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="gbm.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
