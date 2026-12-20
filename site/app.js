@@ -2,7 +2,7 @@
    then scores it with the two exported LightGBM models (gbm.js). */
 (() => {
   const $ = (s) => document.querySelector(s);
-  const state = { origin: null, dest: null, carrier: null, wxO: "clear", wxD: "clear" };
+  const state = { origin: null, dest: null, sel: null, sort: "time", wxO: "clear", wxD: "clear" };
   let D, M_DELAY, M_RISK, LIN, CLIMATE, RESULTS, map, layer;
 
   // Optional airline logos: drop image files you have the right to use into site/logos/ and list them here,
@@ -156,8 +156,9 @@
 
   function setupForm() {
     const hs = $("#hour");
-    for (let h = 0; h < 24; h++) hs.add(new Option(fmtHour(h), h));
-    hs.value = 17;
+    hs.add(new Option("Any time", ""));
+    for (let h = 5; h < 24; h++) hs.add(new Option(`Around ${fmtHour(h)}`, h));
+    hs.value = "";
     const d = new Date(); d.setDate(d.getDate() + 7);
     $("#date").value = d.toISOString().slice(0, 10);
     setupAuto("origin"); setupAuto("dest");
@@ -168,8 +169,12 @@
       if (state.origin && state.dest && !$("#app").classList.contains("hidden")) run();
     };
     $("#search").addEventListener("submit", (e) => { e.preventDefault(); run(); });
-    $("#hour").addEventListener("change", () => { if (!$("#app").classList.contains("hidden")) run(); });
-    $("#date").addEventListener("change", () => { if (!$("#app").classList.contains("hidden")) run(); });
+    $("#hour").addEventListener("change", () => { state.sel = null; if (!$("#app").classList.contains("hidden")) render(); });
+    $("#date").addEventListener("change", () => { state.sel = null; if (!$("#app").classList.contains("hidden")) render(); });
+    $("#sort").onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      state.sort = b.dataset.k; $("#sort").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); render();
+    };
 
     const pop = [["ORD", "LGA"], ["ATL", "MCO"], ["DEN", "LAS"], ["JFK", "LAX"], ["DFW", "ORD"], ["SFO", "SEA"]];
     $("#quick").innerHTML = pop.map(([o, de]) => `<button data-o="${o}" data-d="${de}"><b>${o}</b> → <b>${de}</b></button>`).join("");
@@ -177,7 +182,7 @@
   }
 
   function go(o, de) {
-    state.origin = o; state.dest = de; state.carrier = null;
+    state.origin = o; state.dest = de; state.sel = null;
     $("#origin").value = airportLabel(o); $("#dest").value = airportLabel(de);
     run();
   }
@@ -190,37 +195,55 @@
       const share = pct === null ? "" : `<span class="pct">${pct < 1 && c[k] > 0 ? "<1" : pct}%</span>`;
       return `<button class="chip ${state[key] === k ? "on" : ""}" data-k="${k}"><span class="ic">${w.ic}</span>${w.label}${share}</button>`;
     }).join("");
-    el.onclick = (e) => { const b = e.target.closest(".chip"); if (b) { state[key] = b.dataset.k; chips(el, key); render(); } };
+    el.onclick = (e) => { const b = e.target.closest(".chip"); if (b) { state[key] = b.dataset.k; render(); } };
   }
 
   // ---------------- results ----------------
   function inputs() {
     const [y, m, d] = $("#date").value.split("-").map(Number);
-    return { date: new Date(y, m - 1, d), hour: +$("#hour").value };
+    const h = $("#hour").value;
+    return { date: new Date(y, m - 1, d), hour: h === "" ? null : +h };
   }
 
   function run() {
     if (!D) return;
-    if (!state.origin || !state.dest) {
-      (!state.origin ? $("#origin") : $("#dest")).focus(); return;
-    }
+    if (!state.origin || !state.dest) { (!state.origin ? $("#origin") : $("#dest")).focus(); return; }
     if (state.origin === state.dest) { $("#dest").focus(); return; }
     document.body.classList.add("app-mode");
     $("#app").classList.remove("hidden");
     if (!map) initMap();
     setTimeout(() => map.invalidateSize(), 0);
-    state.carrier = null;
+    state.sel = null;
     render();
     drawRoute();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  const hhmm = (t) => { t = ((t % 2400) + 2400) % 2400; const h = Math.floor(t / 100), m = t % 100; return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+  const addMin = (t, min) => { let m = Math.floor(t / 100) * 60 + (t % 100) + Math.round(min); m = ((m % 1440) + 1440) % 1440; return Math.floor(m / 60) * 100 + (m % 60); };
+  const dur = (min) => `${Math.floor(min / 60)}h ${String(Math.round(min % 60)).padStart(2, "0")}m`;
   function classify(min) { return min < 5 ? "good" : min < 20 ? "warn" : "bad"; }
-  function delayText(min) {
+  function shortVerdict(min) {
     const r = Math.round(min);
-    if (r < 0) return `${-r} min early`;
-    if (r === 0) return "On time";
-    return `${r} min late`;
+    if (r <= -5) return `~${-r} min early`;
+    if (r < 5) return "On time";
+    return `~${r} min late`;
+  }
+
+  // Scheduled flights on this route for the chosen weekday (from the latest BTS month), or one row per airline.
+  function flightsFor(key, route, date, hour) {
+    const dow = ((date.getDay() + 6) % 7) + 1;
+    const sched = D.flights && D.flights[key];
+    if (sched && sched.length) {
+      const list = sched.filter((f) => (f[5] >> (dow - 1)) & 1).map((f) => ({
+        carrier: f[0], fn: f[1], dep: f[2], arr: f[3], elapsed: f[4], hour: Math.floor(f[2] / 100) % 24,
+      }));
+      if (list.length) return list;
+    }
+    const h = hour ?? 17;
+    return Object.entries(route.c).map(([carrier, [elapsed]]) => ({
+      carrier, fn: null, dep: h * 100, arr: addMin(h * 100, elapsed), elapsed, hour: h, approx: true,
+    }));
   }
 
   function render() {
@@ -230,38 +253,43 @@
     const key = `${origin}-${dest}`;
     const route = D.routes[key];
     $("#route-title").innerHTML = `${origin} <svg viewBox="0 0 24 24"><path d="M4 12h15m-5-5 5 5-5 5"/></svg> ${dest}`;
-    $("#route-sub").textContent = `${A.city} to ${B.city} · ${date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${fmtHour(hour)}`;
+    $("#route-sub").textContent = `${A.city} to ${B.city} · ${date.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}`;
     const mName = date.toLocaleDateString("en-US", { month: "long" });
-    const lab = (code) => { const c = climate(code, date.getMonth() + 1);
-      return `Weather at ${code}` + (c ? `<span class="wx-typ">typical ${mName}: ${Math.round(c.tmpf)}°F · % = share of hours</span>` : ""); };
-    $("#wx-o-label").innerHTML = lab(origin);
-    $("#wx-d-label").innerHTML = lab(dest);
+    $("#wx-o-label").innerHTML = `${A.city} (${origin})`;
+    $("#wx-d-label").innerHTML = `${B.city} (${dest})`;
+    $("#wx-month").textContent = mName;
     chips($("#wx-o"), "wxO"); chips($("#wx-d"), "wxD");
 
     if (!route) { renderNoRoute(origin, dest); return; }
 
-    const opts = Object.entries(route.c).map(([carrier, [elapsed, n, last]]) => {
-      const s = score({ carrier, origin, dest, date, hour, wxO: state.wxO, wxD: state.wxD, elapsed, distance: route.d });
-      return { carrier, elapsed, n, last, ...s };
-    }).sort((a, b) => a.risk - b.risk);
-    if (!state.carrier || !route.c[state.carrier]) state.carrier = opts[0].carrier;
-
-    $("#opt-count").textContent = `${opts.length} airline${opts.length > 1 ? "s" : ""} · sorted by risk`;
-    $("#options").innerHTML = opts.map((o, i) => `
-      <div class="opt ${o.carrier === state.carrier ? "sel" : ""}" data-c="${o.carrier}">
-        ${badge(o.carrier)}
-        <div>
-          <div class="opt-name">${D.carriers[o.carrier]}${i === 0 && opts.length > 1 ? `<span class="tag-best">Lowest risk</span>` : ""}</div>
-          <div class="opt-meta">${Math.floor(o.elapsed / 60)}h ${Math.round(o.elapsed % 60)}m scheduled · ${fmtNum(o.n)} flights in data${o.last < "2026-01-01" ? " · not flown in 2026" : ""}</div>
+    let flights = flightsFor(key, route, date, hour).map((f) => ({
+      ...f, ...score({ carrier: f.carrier, origin, dest, date, hour: f.hour, wxO: state.wxO, wxD: state.wxD, elapsed: f.elapsed, distance: route.d }),
+    }));
+    flights.forEach((f, i) => (f.id = `${f.carrier}${f.fn ?? ""}-${f.dep}-${i}`));
+    const safest = flights.reduce((a, b) => (b.risk < a.risk ? b : a));
+    flights.sort(state.sort === "risk" ? (a, b) => a.risk - b.risk : (a, b) => a.dep - b.dep);
+    if (!state.sel || !flights.some((f) => f.id === state.sel)) {
+      const near = hour == null ? safest : flights.reduce((a, b) => (Math.abs(b.hour - hour) < Math.abs(a.hour - hour) ? b : a));
+      state.sel = near.id;
+    }
+    const approx = flights[0].approx;
+    $("#opt-count").textContent = approx ? `${flights.length} airline${flights.length > 1 ? "s" : ""}` : `${flights.length} flight${flights.length > 1 ? "s" : ""}`;
+    $("#options").innerHTML = (approx ? `<div class="note">Flight numbers aren't available for this route yet, so each airline is shown at your chosen time.</div>` : "") +
+      flights.map((f) => `
+      <div class="opt ${f.id === state.sel ? "sel" : ""}" data-id="${f.id}">
+        ${badge(f.carrier)}
+        <div class="opt-mid">
+          <div class="opt-name">${f.fn ? `${f.carrier} ${f.fn}` : D.carriers[f.carrier]}${f === safest && flights.length > 1 ? `<span class="tag-best">Safest</span>` : ""}</div>
+          <div class="opt-time">${hhmm(f.dep)} → ${hhmm(f.arr)}</div>
+          <div class="opt-meta">${f.fn ? D.carriers[f.carrier] + " · " : ""}${dur(f.elapsed)}</div>
         </div>
         <div class="opt-right">
-          <span class="pill ${classify(o.delay)}">${delayText(o.delay)}</span>
-          <div class="opt-risk">${(o.risk * 100).toFixed(0)}% chance 60+ min</div>
+          <span class="pill ${classify(f.delay)}">${shortVerdict(f.delay)}</span>
+          <div class="opt-risk">${Math.round(f.risk * 100)}% chance 1h+ late</div>
         </div>
       </div>`).join("");
-    $("#options").onclick = (e) => { const el = e.target.closest(".opt"); if (el) { state.carrier = el.dataset.c; render(); } };
-
-    renderCard(opts.find((o) => o.carrier === state.carrier), route, date, hour);
+    $("#options").onclick = (e) => { const el = e.target.closest(".opt"); if (el) { state.sel = el.dataset.id; render(); } };
+    renderCard(flights.find((f) => f.id === state.sel), route, date);
   }
 
   function renderNoRoute(origin, dest) {
@@ -270,8 +298,8 @@
       .map(([k, r]) => [k.split("-")[1], Object.values(r.c).reduce((s, c) => s + c[1], 0)])
       .sort((a, b) => b[1] - a[1]).slice(0, 6);
     $("#options").innerHTML = `<div class="empty"><h4>No nonstop flights found</h4>
-      The BTS data (Jan 2025 to Sep 2026) has no nonstop ${origin} → ${dest} service, so there is nothing to score.
-      ${from.length ? `Popular nonstops from ${origin}:<div class="quick">${from.map(([d]) => `<button data-o="${origin}" data-d="${d}"><b>${origin}</b> → <b>${d}</b></button>`).join("")}</div>` : ""}</div>`;
+      We couldn't find nonstop ${origin} → ${dest} flights in the 2025–2026 flight records.
+      ${from.length ? `Try one of these nonstops from ${origin}:<div class="quick">${from.map(([d]) => `<button data-o="${origin}" data-d="${d}"><b>${origin}</b> → <b>${d}</b></button>`).join("")}</div>` : ""}</div>`;
     $("#options").onclick = (e) => { const b = e.target.closest("button"); if (b) go(b.dataset.o, b.dataset.d); };
     $("#card").innerHTML = `<div class="card-when">Pick another destination to see a forecast.</div>`;
   }
@@ -283,116 +311,97 @@
       <text x="38" y="38">${Math.round(p * 100)}%</text></svg>`;
   }
 
-  function renderCard(o, route, date, hour) {
+  function renderCard(f, route, date) {
     const { origin, dest } = state;
-    const cls = classify(o.delay);
-    const verdict = o.delay < 0 ? "Likely to arrive early" : o.delay < 5 ? "Likely on time" : o.delay < 20 ? "Some delay expected" : "Significant delay expected";
-    const base = 0.086;
-    const rel = o.risk / base;
+    const cls = classify(f.delay);
+    const r = Math.round(f.delay);
+    const headline = r <= -5 ? `About ${-r} min early` : r < 5 ? "Likely on time" : `About ${r} min late`;
+    const eta = addMin(f.arr, Math.max(r, -60));
+    const base = 0.086, rel = f.risk / base;
+    const compare = rel >= 1.25 ? `That's about <b>${rel.toFixed(1)}×</b> as likely as a typical US flight.` :
+      rel <= 0.8 ? `That's <b>lower</b> than a typical US flight (about 9%).` : `That's <b>about the same</b> as a typical US flight (about 9%).`;
 
-    // hour-by-hour profile for this airline
     const hours = [];
     for (let h = 5; h <= 23; h++) {
-      const s = score({ carrier: o.carrier, origin, dest, date, hour: h, wxO: state.wxO, wxD: state.wxD, elapsed: o.elapsed, distance: route.d });
+      const s = score({ carrier: f.carrier, origin, dest, date, hour: h, wxO: state.wxO, wxD: state.wxD, elapsed: f.elapsed, distance: route.d });
       hours.push({ h, ...s });
     }
     const maxR = Math.max(...hours.map((x) => x.risk), 0.05);
     const best = hours.reduce((a, b) => (b.risk < a.risk ? b : a));
-    const bars = hours.map((x) => `<div class="bar ${x.h === hour ? "cur" : ""} ${x.h === best.h ? "best" : ""}" data-h="${x.h}"
-        style="height:${Math.max(6, (x.risk / maxR) * 100)}%"><span class="tip">${fmtHour(x.h)} · ${(x.risk * 100).toFixed(0)}% · ${delayText(x.delay)}</span></div>`).join("");
+    const bars = hours.map((x) => `<div class="bar ${x.h === f.hour ? "cur" : ""} ${x.h === best.h ? "best" : ""}"
+        style="height:${Math.max(6, (x.risk / maxR) * 100)}%"><span class="tip">${fmtHour(x.h)} · ${Math.round(x.risk * 100)}% chance 1h+ late</span></div>`).join("");
 
-    const big = Math.round(o.delay);
-    const lin = linear({ carrier: o.carrier, origin, dest, date, hour, elapsed: o.elapsed, distance: route.d });
     $("#card").innerHTML = `
       <div class="card-top">
-        ${badge(o.carrier)}
-        <div><div class="card-air">${D.carriers[o.carrier]}</div>
-        <div class="card-when">${origin} → ${dest} · departs ${fmtHour(hour)}</div></div>
+        ${badge(f.carrier)}
+        <div><div class="card-air">${f.fn ? `${f.carrier} ${f.fn} · ` : ""}${D.carriers[f.carrier]}</div>
+        <div class="card-when">${origin} ${hhmm(f.dep)} → ${dest} ${hhmm(f.arr)}${f.approx ? " (your chosen time)" : ""}</div></div>
       </div>
-      <div class="big"><span class="n">${big > 0 ? "+" : big < 0 ? "−" : ""}${Math.abs(big)}</span><span class="u">min</span></div>
-      <div class="verdict ${cls}">${verdict}</div>
-      <div class="card-when" style="margin-top:4px">Median predicted arrival vs. schedule. ${delayText(o.delay)}.</div>
-
-      <div class="baseline">
-        <span>Linear-regression baseline</span>
-        <b>${lin >= 0 ? "+" : "−"}${Math.abs(Math.round(lin))} min</b>
-      </div>
-      <div class="fine" style="margin-top:6px">The baseline predicts the <i>average</i> delay, which a few very late flights pull up. LightGBM predicts the <i>median</i>, which is why it is usually lower and has a smaller typical error (MAE ${RESULTS ? RESULTS.regression.find((r) => r.key === "lgbm_te_wxnow_l1").mae : 25.45} vs ${RESULTS ? RESULTS.regression.find((r) => r.key === "lr_raw").mae : 29.42} min).</div>
+      <div class="verdict-big ${cls}">${headline}</div>
+      <div class="eta">Expected arrival around <b>${hhmm(eta)}</b> <span class="muted">(scheduled ${hhmm(f.arr)})</span></div>
 
       <div class="card-sec">
-        <div class="sec-title">Risk of a 60+ minute delay</div>
-        <div class="risk">${ring(o.risk)}
-          <div class="risk-txt"><b>${rel >= 1 ? rel.toFixed(1) + "× the" : Math.round((1 - rel) * 100) + "% below the"}</b> average flight (8.6% of 2026 flights arrived 60+ min late).</div>
-        </div>
+        <div class="sec-title">Chance of arriving 1 hour or more late</div>
+        <div class="risk">${ring(f.risk)}<div class="risk-txt">${compare}</div></div>
       </div>
 
       <div class="card-sec">
-        <div class="sec-title">Best time to fly <span class="muted">${D.carriers[o.carrier]} · 5 AM–11 PM</span></div>
-        <div class="bars" id="bars">${bars}</div>
+        <div class="sec-title">Safest time to fly this route <span class="muted">${D.carriers[f.carrier]}</span></div>
+        <div class="bars">${bars}</div>
         <div class="bars-x"><span>5 AM</span><span>11 AM</span><span>5 PM</span><span>11 PM</span></div>
-        <div class="best-line">${best.h === hour ? "You picked the lowest-risk hour." : `Lowest risk at <b>${fmtHour(best.h)}</b>: ${(best.risk * 100).toFixed(0)}% vs. ${(o.risk * 100).toFixed(0)}% now.`} Tap a bar to switch.</div>
+        <div class="best-line">Shorter bar = lower chance of a long delay. ${best.h === f.hour ? "This flight leaves in the safest hour." : `Flights around <b>${fmtHour(best.h)}</b> are the safest bet.`}</div>
       </div>
 
-      <div class="card-sec">
-        <div class="sec-title">Route facts</div>
-        <div class="facts">
-          <div class="fact"><div class="k">Distance</div><div class="v">${fmtNum(Math.round(route.d))} mi</div></div>
-          <div class="fact"><div class="k">Scheduled time</div><div class="v">${Math.floor(o.elapsed / 60)}h ${Math.round(o.elapsed % 60)}m</div></div>
-          <div class="fact"><div class="k">Route avg. delay (2025)</div><div class="v">${te("te_route", `${origin}-${dest}`)[0].toFixed(1)} min</div></div>
-          <div class="fact"><div class="k">${origin} at ${fmtHour(hour)}</div><div class="v">${te("te_origin_hour", `${origin}|${hour}`)[0].toFixed(1)} min avg</div></div>
-        </div>
-        <div class="fine">The model's typical error is about 25 minutes, so read this as a risk signal, not a guarantee. Historical averages are from 2025 training flights and smoothed toward the overall mean (+${D.meta.global_mean.toFixed(1)} min).</div>
-      </div>`;
-    $("#bars").onclick = (e) => { const b = e.target.closest(".bar"); if (b) { $("#hour").value = b.dataset.h; render(); } };
+      <div class="fine">Estimates come from 2025–26 flight records and the weather you picked, and can be off by about 25 minutes either way. <a href="#model">How it works</a></div>`;
   }
 
-  // ---------------- model section charts ----------------
+  // ---------------- model section ----------------
   function renderCharts() {
     const R = RESULTS, el = document.getElementById("charts");
     if (!R || !el) return;
-    const maxM = Math.max(...R.regression.map((r) => r.mae_bad));
-    const regRows = (key) => R.regression.map((r) => {
-      const v = r[key];
-      return `<div class="hrow ${r.key === "lgbm_te_wxnow_l1" ? "hi" : ""}"><span class="hl">${r.label}</span>
-        <span class="htrack"><span class="hbar" style="width:${(v / maxM) * 100}%"></span></span><span class="hv">${v.toFixed(1)}</span></div>`;
-    }).join("");
+    // calibration as paired bars: what we predicted vs. what happened, 5 groups (pairs of deciles)
+    const groups = [];
+    for (let i = 0; i < 10; i += 2) {
+      const a = R.calibration[i], b = R.calibration[i + 1];
+      groups.push({ p: (a.p + b.p) / 2, o: (a.o + b.o) / 2 });
+    }
+    const names = ["Lowest risk", "Low", "Medium", "High", "Highest risk"];
+    const mx = Math.max(...groups.map((g) => Math.max(g.p, g.o)));
+    const cal = groups.map((g, i) => `
+      <div class="cg">
+        <div class="cbars">
+          <div class="cb pred" style="height:${(g.p / mx) * 100}%"><span>${Math.round(g.p * 100)}%</span></div>
+          <div class="cb obs" style="height:${(g.o / mx) * 100}%"><span>${Math.round(g.o * 100)}%</span></div>
+        </div>
+        <div class="cl">${names[i]}</div>
+      </div>`).join("");
     const imp = R.importance.map((r) => `<div class="hrow"><span class="hl">${r.label}</span>
         <span class="htrack"><span class="hbar" style="width:${(r.pct / R.importance[0].pct) * 100}%"></span></span><span class="hv">${r.pct.toFixed(0)}%</span></div>`).join("");
-    // calibration: predicted vs observed P(>=60), deciles
-    const W = 300, H = 220, P = 34, mx = 0.3;
-    const sx = (v) => P + (v / mx) * (W - P - 10), sy = (v) => H - P - (v / mx) * (H - P - 10);
-    const pts = R.calibration.map((d) => `${sx(d.p).toFixed(1)},${sy(d.o).toFixed(1)}`).join(" ");
-    const ticks = [0, 0.1, 0.2, 0.3];
-    const cal = `<svg viewBox="0 0 ${W} ${H}" class="cal">
-      ${ticks.map((t) => `<line x1="${sx(0)}" x2="${sx(mx)}" y1="${sy(t)}" y2="${sy(t)}" class="grid"/>
-        <text x="${P - 6}" y="${sy(t) + 4}" text-anchor="end">${t * 100}%</text>
-        <text x="${sx(t)}" y="${H - P + 16}" text-anchor="middle">${t * 100}%</text>`).join("")}
-      <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(mx)}" y2="${sy(mx)}" class="diag"/>
-      <polyline points="${pts}" class="calline"/>
-      ${R.calibration.map((d) => `<circle cx="${sx(d.p)}" cy="${sy(d.o)}" r="3.5" class="caldot"><title>Predicted ${(d.p * 100).toFixed(1)}% · observed ${(d.o * 100).toFixed(1)}%</title></circle>`).join("")}
-      <text x="${(W + P) / 2}" y="${H - 2}" text-anchor="middle" class="axl">predicted probability</text>
-    </svg>`;
+    const maxM = Math.max(...R.regression.map((r) => r.mae_bad));
+    const regRows = (key) => R.regression.map((r) => `<div class="hrow ${r.key === "lgbm_te_wxnow_l1" ? "hi" : ""}"><span class="hl">${r.label}</span>
+        <span class="htrack"><span class="hbar" style="width:${(r[key] / maxM) * 100}%"></span></span><span class="hv">${r[key].toFixed(1)}</span></div>`).join("");
+
     el.innerHTML = `
-      <div class="chart">
-        <div class="ch-title">Test MAE by model <span class="seg"><button class="on" data-k="mae">All flights</button><button data-k="mae_bad">Bad weather</button></span></div>
-        <div class="hbars" id="reg">${regRows("mae")}</div>
-        <div class="ch-note">Minutes, lower is better. 2026 test set, ${(R.test_rows / 1e6).toFixed(1)}M flights. Bad weather = thunderstorm, snow or visibility under 1 mile at either airport.</div>
+      <div class="chart wide">
+        <div class="ch-title">When FlightCast says “20%”, does it happen about 20% of the time?</div>
+        <div class="legend"><span><i class="pred"></i>What we predicted</span><span><i class="obs"></i>What actually happened</span></div>
+        <div class="cal-bars">${cal}</div>
+        <div class="ch-note">5.2 million 2026 flights, split into five equal groups by predicted risk of a 1-hour+ delay. Matching bars mean the percentages can be trusted.</div>
       </div>
       <div class="chart">
-        <div class="ch-title">Is the 60+ min probability honest?</div>
-        ${cal}
-        <div class="ch-note">Each dot is a tenth of test flights, grouped by predicted risk. Dots near the diagonal mean a predicted 20% really happens about 20% of the time.</div>
-      </div>
-      <div class="chart">
-        <div class="ch-title">What the delay model relies on</div>
+        <div class="ch-title">What matters most for delays</div>
         <div class="hbars">${imp}</div>
-        <div class="ch-note">Share of total split gain in the LightGBM delay model, grouped by feature family.</div>
+        <div class="ch-note">How much the model leans on each kind of information. Which airports you fly between matters most; weather is third.</div>
       </div>`;
-    el.querySelector(".seg").onclick = (e) => {
-      const b = e.target.closest("button"); if (!b) return;
-      el.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
-      document.getElementById("reg").innerHTML = regRows(b.dataset.k);
-    };
+    const tech = document.getElementById("tech-reg");
+    if (tech) {
+      tech.innerHTML = regRows("mae");
+      document.getElementById("tech-seg").onclick = (e) => {
+        const b = e.target.closest("button"); if (!b) return;
+        document.querySelectorAll("#tech-seg button").forEach((x) => x.classList.toggle("on", x === b));
+        tech.innerHTML = regRows(b.dataset.k);
+      };
+    }
   }
 
   // ---------------- map ----------------
