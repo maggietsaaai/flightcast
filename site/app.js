@@ -54,6 +54,7 @@
     const get = (p) => fetch(p).then((r) => { if (!r.ok) throw new Error(p); return r.json(); });
     [D, M_DELAY, M_RISK, LIN, CLIMATE, RESULTS] = await Promise.all([get("data/lookups.json"), get("data/model_delay.json"),
       get("data/model_risk60.json"), get("data/model_linear.json"), get("data/climate.json"), get("data/results.json")]);
+    get("data/flights.json").then((f) => { D.flights = f.flights; if (state.origin && state.dest && !$("#app").classList.contains("hidden")) { state.sel = null; render(); } }).catch(() => {});
     renderCharts();
     D.vidx = {};
     for (const c of ["carrier", "origin", "dest"]) D.vidx[c] = Object.fromEntries(D.vocab[c].map((v, i) => [v, i]));
@@ -238,7 +239,11 @@
       const list = sched.filter((f) => (f[5] >> (dow - 1)) & 1).map((f) => ({
         carrier: f[0], fn: f[1], dep: f[2], arr: f[3], elapsed: f[4], hour: Math.floor(f[2] / 100) % 24,
       }));
-      if (list.length) return list;
+      if (list.length) {
+        if (hour == null) return list;
+        const near = list.filter((f) => Math.abs(f.hour - hour) <= 2);   // "Around 5 PM" -> 3 PM to 7 PM
+        return near.length ? near : list;
+      }
     }
     const h = hour ?? 17;
     return Object.entries(route.c).map(([carrier, [elapsed]]) => ({
@@ -274,7 +279,7 @@
     }
     const approx = flights[0].approx;
     $("#opt-count").textContent = approx ? `${flights.length} airline${flights.length > 1 ? "s" : ""}` : `${flights.length} flight${flights.length > 1 ? "s" : ""}`;
-    $("#options").innerHTML = (approx ? `<div class="note">Flight numbers aren't available for this route yet, so each airline is shown at your chosen time.</div>` : "") +
+    $("#options").innerHTML = (approx ? `<div class="note">No regular schedule for this route in September 2026, so each airline is shown at your chosen time.</div>` : "") +
       flights.map((f) => `
       <div class="opt ${f.id === state.sel ? "sel" : ""}" data-id="${f.id}">
         ${badge(f.carrier)}

@@ -25,6 +25,7 @@ Arrival-delay forecasts for US domestic flights, served as a static site: both L
 | End-to-end check on 200k real 2026 flights | `tools/check_chain.py` |
 | Team linear-regression baseline → JSON (shown next to every prediction; matches sklearn to 1e-14) | `tools/export_linear.py` → `site/data/model_linear.json` |
 | Airport × month weather climatology from the METAR archive (shown on the weather chips) | `tools/build_weather_climate.py` → `site/data/climate.json` |
+| Flight numbers + scheduled times (BTS Sep 2026 full file, flights flown 2+ times) | `tools/build_schedule.py` → `site/data/flights.json` |
 | Model-comparison, calibration and feature-importance charts | `reports/model_results.json` → `site/data/results.json` |
 
 The feature vector is the same 39 features as in training: airline/origin/destination (as training-category codes),
