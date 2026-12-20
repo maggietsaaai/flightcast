@@ -7,7 +7,7 @@
 <meta name="description" content="Predict US domestic flight arrival delays with a LightGBM model trained on 12M BTS flights.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111'/%3E%3Cpath d='M7 18l18-7-6 13-3-5z' fill='%233355ff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 <script>
   // Pick the theme before first paint: saved choice, else the system setting.
   (function () {
@@ -62,7 +62,7 @@
     </div>
     <div class="divider"></div>
     <div class="field small">
-      <label>Departs</label>
+      <label>Time</label>
       <select id="hour"></select>
     </div>
     <button class="go" type="submit" aria-label="Search">
@@ -84,20 +84,20 @@
     </div>
 
     <div class="wx">
+      <div class="wx-head">Weather on the day <span class="muted">% = how often it's like this in <span id="wx-month"></span></span></div>
       <div class="wx-row">
-        <span class="wx-label" id="wx-o-label">Weather at origin</span>
+        <span class="wx-label" id="wx-o-label">Departure</span>
         <div class="chips" id="wx-o"></div>
       </div>
       <div class="wx-row">
-        <span class="wx-label" id="wx-d-label">Weather at destination</span>
+        <span class="wx-label" id="wx-d-label">Arrival</span>
         <div class="chips" id="wx-d"></div>
       </div>
-      <p class="hint">Conditions observed 2 hours before departure, the same input the model was trained on.</p>
     </div>
 
     <div class="options-head">
-      <span>Airlines on this route</span>
-      <span class="muted" id="opt-count"></span>
+      <span>Flights <span class="muted" id="opt-count"></span></span>
+      <span class="seg light" id="sort"><button class="on" data-k="time">By time</button><button data-k="risk">Safest first</button></span>
     </div>
     <div class="options" id="options"></div>
   </aside>
@@ -130,33 +130,44 @@
 
 <section class="model" id="model">
   <div class="model-inner">
-    <h2>Under the hood</h2>
-    <p class="lead">Two LightGBM models trained on 5.5M flights from 2025 and tested once on 5.2M flights from 2026. Everything below is measured on that 2026 test set.</p>
+    <h2>How good are the predictions?</h2>
+    <p class="lead">We trained FlightCast on 5.5 million US flights from 2025, then tested it on 5.2 million flights from 2026 that it had never seen. Here's how it did.</p>
     <div class="stats">
-      <div class="stat"><div class="num">25.5<span>min</span></div><div class="lbl">Test MAE of the delay model (L1 objective)</div></div>
-      <div class="stat"><div class="num">−13.5<span>%</span></div><div class="lbl">MAE vs. the linear-regression baseline (29.4 min)</div></div>
-      <div class="stat"><div class="num">0.717</div><div class="lbl">AUC of the ≥60 min classifier</div></div>
-      <div class="stat"><div class="num">3.4<span>×</span></div><div class="lbl">Lift: precision in the riskiest 5% of flights</div></div>
+      <div class="stat"><div class="num">±25<span> min</span></div><div class="lbl">Typical gap between our estimate and the real arrival time</div></div>
+      <div class="stat"><div class="num">3.4<span>×</span></div><div class="lbl">Of the flights we flag as riskiest, 29% really arrive 1h+ late, vs. 9% of all flights</div></div>
+      <div class="stat"><div class="num">13<span>%</span></div><div class="lbl">More accurate than a basic statistical model (linear regression)</div></div>
     </div>
     <div class="charts" id="charts"></div>
-    <div class="model-cols">
-      <div>
-        <h4>Features</h4>
-        <ul>
-          <li>Airline, origin, destination, month, weekday, departure hour, distance, scheduled block time</li>
-          <li>Out-of-fold target encodings for route, airline, airports, origin × hour and airline × month</li>
-          <li>Hourly METAR weather at both airports, 2 hours before departure: temperature, wind, visibility, ceiling, precipitation, thunderstorm, snow, freezing, rain, fog</li>
-        </ul>
+
+    <details class="tech">
+      <summary>Technical details</summary>
+      <div class="tech-grid">
+        <div class="chart">
+          <div class="ch-title">Test MAE by model (minutes) <span class="seg" id="tech-seg"><button class="on" data-k="mae">All flights</button><button data-k="mae_bad">Bad weather</button></span></div>
+          <div class="hbars" id="tech-reg"></div>
+          <div class="ch-note">MAE = Mean Absolute Error, lower is better. Bad weather = thunderstorm, snow or visibility under 1 mile at either airport 2 h before departure (5.7% of test flights).</div>
+        </div>
+        <div class="tech-text">
+          <h4>Models</h4>
+          <ul>
+            <li><b>Delay estimate:</b> LightGBM with an L1 (absolute-error) objective, so it predicts the <i>median</i> arrival delay. Test MAE 25.45 min vs. 29.42 for the linear-regression baseline (−13.5%) and 26.74 for always guessing the median.</li>
+            <li><b>1h+ delay chance:</b> LightGBM binary classifier. Test AUC (Area Under the ROC Curve) 0.717; precision in the riskiest 5% of flights 29.3% (3.4× lift).</li>
+            <li>Day-clustered bootstrap, 95% CI of the MAE gain over the median guess: 1.17–1.41 min.</li>
+          </ul>
+          <h4>Features</h4>
+          <ul>
+            <li>Airline, origin, destination, month, weekday, departure hour, distance, scheduled block time.</li>
+            <li>Out-of-fold target encodings: route, airline, airports, origin × hour, airline × month.</li>
+            <li>Hourly METAR weather at both airports 2 h before departure. On this site you pick the weather; its temperature is the airport's median for that month.</li>
+          </ul>
+          <h4>Limits</h4>
+          <ul>
+            <li>Most flights arrive early, so the median estimate is often a few minutes early. Big delays come from crews, aircraft rotation and air traffic control, which the schedule can't show.</li>
+            <li>Flight numbers and times come from the latest BTS month and may have changed.</li>
+          </ul>
+        </div>
       </div>
-      <div>
-        <h4>Read the numbers honestly</h4>
-        <ul>
-          <li>The delay model predicts the <b>median</b> outcome. Most flights arrive early, so a typical prediction is a few minutes early.</li>
-          <li>Big delays come from things a schedule can't show, like crew, aircraft rotation and air traffic control. The ≥60 min probability is the more useful signal.</li>
-          <li>Against simply guessing the median, the model wins by 1.3 min on MAE (day-clustered bootstrap 95% CI: 1.2–1.4).</li>
-        </ul>
-      </div>
-    </div>
+    </details>
   </div>
 </section>
 
@@ -167,7 +178,7 @@
 <div class="loader" id="loader"><div class="spinner"></div><span>Loading model…</span></div>
 
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="gbm.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="gbm.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
