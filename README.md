@@ -23,6 +23,9 @@ Arrival-delay forecasts for US domestic flights, served as a static site: both L
 | Target-encoding lookups + category vocab rebuilt with the pipeline's own split/encoding code | `tools/build_lookups.py` |
 | App bundle (airports, routes, encodings) | `tools/build_app_data.py` → `site/data/lookups.json` |
 | End-to-end check on 200k real 2026 flights | `tools/check_chain.py` |
+| Team linear-regression baseline → JSON (shown next to every prediction; matches sklearn to 1e-14) | `tools/export_linear.py` → `site/data/model_linear.json` |
+| Airport × month weather climatology from the METAR archive (shown on the weather chips) | `tools/build_weather_climate.py` → `site/data/climate.json` |
+| Model-comparison, calibration and feature-importance charts | `reports/model_results.json` → `site/data/results.json` |
 
 The feature vector is the same 39 features as in training: airline/origin/destination (as training-category codes),
 month, weekday, departure hour, distance, scheduled block time, six smoothed target encodings, log route count,
