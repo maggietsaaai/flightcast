@@ -413,7 +413,16 @@
 
   // ---------------- map ----------------
   function initMap() {
-    map = L.map("map", { zoomControl: false, attributionControl: true, worldCopyJump: true }).setView([39, -96], 4);
+    // Page scrolling stays page scrolling: zoom with Ctrl/⌘ + scroll, pan with two fingers on touch screens.
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    map = L.map("map", {
+      zoomControl: false, attributionControl: true, worldCopyJump: true,
+      gestureHandling: true,
+      gestureHandlingOptions: { duration: 1200, text: {
+        touch: "Use two fingers to move the map",
+        scroll: `Use ${mac ? "⌘" : "Ctrl"} + scroll to zoom the map`,
+        scrollMac: "Use ⌘ + scroll to zoom the map" } },
+    }).setView([39, -96], 4);
     L.control.zoom({ position: "bottomleft" }).addTo(map);
     tiles = L.tileLayer(TILES[theme()], {
       maxZoom: 18,
