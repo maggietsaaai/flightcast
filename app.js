@@ -3,7 +3,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const state = { origin: null, dest: null, carrier: null, wxO: "clear", wxD: "clear" };
-  let D, M_DELAY, M_RISK, map, layer;
+  let D, M_DELAY, M_RISK, LIN, CLIMATE, RESULTS, map, layer;
 
   // Optional airline logos: drop image files you have the right to use into site/logos/ and list them here,
   // e.g. DL: "logos/DL.svg". Airlines without an entry get a generic tail-fin icon in a neutral color.
@@ -54,7 +54,9 @@
   // ---------------- data ----------------
   async function load() {
     const get = (p) => fetch(p).then((r) => { if (!r.ok) throw new Error(p); return r.json(); });
-    [D, M_DELAY, M_RISK] = await Promise.all([get("data/lookups.json"), get("data/model_delay.json"), get("data/model_risk60.json")]);
+    [D, M_DELAY, M_RISK, LIN, CLIMATE, RESULTS] = await Promise.all([get("data/lookups.json"), get("data/model_delay.json"),
+      get("data/model_risk60.json"), get("data/model_linear.json"), get("data/climate.json"), get("data/results.json")]);
+    renderCharts();
     D.vidx = {};
     for (const c of ["carrier", "origin", "dest"]) D.vidx[c] = Object.fromEntries(D.vocab[c].map((v, i) => [v, i]));
     D.list = Object.entries(D.airports).map(([code, a]) => ({ code, ...a })).sort((a, b) => b.n - a.n);
@@ -64,6 +66,17 @@
   function te(table, key) {
     const r = D[table][key];
     return r ? r : [D.meta.global_mean, 0];
+  }
+
+  // Typical conditions for an airport in a month (share of hours, median temperature), from the METAR archive.
+  function climate(code, month) { return CLIMATE && CLIMATE[code] ? CLIMATE[code][month] : null; }
+  function wxVector(preset, code, month) {
+    const v = WX[preset].v.slice();
+    const c = climate(code, month);
+    if (c && c.tmpf != null) {                      // use the airport's typical temperature for that month
+      v[0] = preset === "snow" ? Math.min(c.tmpf, 30) : preset === "storm" ? Math.max(c.tmpf, 65) : c.tmpf;
+    }
+    return v;
   }
 
   function features({ carrier, origin, dest, date, hour, wxO, wxD, elapsed, distance }) {
@@ -77,8 +90,20 @@
       route[0], te("te_carrier", carrier)[0], te("te_origin", origin)[0], te("te_dest", dest)[0],
       te("te_origin_hour", `${origin}|${hour}`)[0], te("te_carrier_month", `${carrier}|${month}`)[0],
       Math.log1p(route[1]),
-      ...WX[wxO].v, ...WX[wxD].v,
+      ...wxVector(wxO, origin, month), ...wxVector(wxD, dest, month),
     ];
+  }
+
+  // Team baseline: OLS on one-hot (top-30 hubs + "Other") and standardized distance / block time.
+  function linear({ carrier, origin, dest, date, hour, elapsed, distance }) {
+    const hub = (a) => (LIN.hubs.includes(a) ? a : "Other");
+    const vals = { carrier, origin: hub(origin), dest: hub(dest), month: date.getMonth() + 1,
+      day_of_week: ((date.getDay() + 6) % 7) + 1, dep_hour: hour };
+    let s = LIN.intercept;
+    for (const [f, v] of Object.entries(vals)) s += LIN.cat[f][String(v)] || 0;   // unseen -> reference level
+    s += LIN.num.distance.coef * (distance - LIN.num.distance.mean) / LIN.num.distance.std;
+    s += LIN.num.crs_elapsed_time.coef * (elapsed - LIN.num.crs_elapsed_time.mean) / LIN.num.crs_elapsed_time.std;
+    return s;
   }
 
   function score(opts) {
@@ -160,8 +185,13 @@
   }
 
   function chips(el, key) {
-    el.innerHTML = Object.entries(WX).map(([k, w]) =>
-      `<button class="chip ${state[key] === k ? "on" : ""}" data-k="${k}"><span class="ic">${w.ic}</span>${w.label}</button>`).join("");
+    const code = key === "wxO" ? state.origin : state.dest;
+    const c = climate(code, inputs().date.getMonth() + 1);
+    el.innerHTML = Object.entries(WX).map(([k, w]) => {
+      const pct = c ? Math.round(c[k] * 100) : null;
+      const share = pct === null ? "" : `<span class="pct">${pct < 1 && c[k] > 0 ? "<1" : pct}%</span>`;
+      return `<button class="chip ${state[key] === k ? "on" : ""}" data-k="${k}"><span class="ic">${w.ic}</span>${w.label}${share}</button>`;
+    }).join("");
     el.onclick = (e) => { const b = e.target.closest(".chip"); if (b) { state[key] = b.dataset.k; chips(el, key); render(); } };
   }
 
@@ -179,7 +209,6 @@
     if (state.origin === state.dest) { $("#dest").focus(); return; }
     document.body.classList.add("app-mode");
     $("#app").classList.remove("hidden");
-    chips($("#wx-o"), "wxO"); chips($("#wx-d"), "wxD");
     if (!map) initMap();
     setTimeout(() => map.invalidateSize(), 0);
     state.carrier = null;
@@ -204,8 +233,12 @@
     const route = D.routes[key];
     $("#route-title").innerHTML = `${origin} <svg viewBox="0 0 24 24"><path d="M4 12h15m-5-5 5 5-5 5"/></svg> ${dest}`;
     $("#route-sub").textContent = `${A.city} to ${B.city} · ${date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${fmtHour(hour)}`;
-    $("#wx-o-label").textContent = `Weather at ${origin}`;
-    $("#wx-d-label").textContent = `Weather at ${dest}`;
+    const mName = date.toLocaleDateString("en-US", { month: "long" });
+    const lab = (code) => { const c = climate(code, date.getMonth() + 1);
+      return `Weather at ${code}` + (c ? `<span class="wx-typ">typical ${mName}: ${Math.round(c.tmpf)}°F · % = share of hours</span>` : ""); };
+    $("#wx-o-label").innerHTML = lab(origin);
+    $("#wx-d-label").innerHTML = lab(dest);
+    chips($("#wx-o"), "wxO"); chips($("#wx-d"), "wxD");
 
     if (!route) { renderNoRoute(origin, dest); return; }
 
@@ -271,6 +304,7 @@
         style="height:${Math.max(6, (x.risk / maxR) * 100)}%"><span class="tip">${fmtHour(x.h)} · ${(x.risk * 100).toFixed(0)}% · ${delayText(x.delay)}</span></div>`).join("");
 
     const big = Math.round(o.delay);
+    const lin = linear({ carrier: o.carrier, origin, dest, date, hour, elapsed: o.elapsed, distance: route.d });
     $("#card").innerHTML = `
       <div class="card-top">
         ${badge(o.carrier)}
@@ -280,6 +314,12 @@
       <div class="big"><span class="n">${big > 0 ? "+" : big < 0 ? "−" : ""}${Math.abs(big)}</span><span class="u">min</span></div>
       <div class="verdict ${cls}">${verdict}</div>
       <div class="card-when" style="margin-top:4px">Median predicted arrival vs. schedule. ${delayText(o.delay)}.</div>
+
+      <div class="baseline">
+        <span>Linear-regression baseline</span>
+        <b>${lin >= 0 ? "+" : "−"}${Math.abs(Math.round(lin))} min</b>
+      </div>
+      <div class="fine" style="margin-top:6px">The baseline predicts the <i>average</i> delay, which a few very late flights pull up. LightGBM predicts the <i>median</i>, which is why it is usually lower and has a smaller typical error (MAE ${RESULTS ? RESULTS.regression.find((r) => r.key === "lgbm_te_wxnow_l1").mae : 25.45} vs ${RESULTS ? RESULTS.regression.find((r) => r.key === "lr_raw").mae : 29.42} min).</div>
 
       <div class="card-sec">
         <div class="sec-title">Risk of a 60+ minute delay</div>
@@ -306,6 +346,55 @@
         <div class="fine">The model's typical error is about 25 minutes, so read this as a risk signal, not a guarantee. Historical averages are from 2025 training flights and smoothed toward the overall mean (+${D.meta.global_mean.toFixed(1)} min).</div>
       </div>`;
     $("#bars").onclick = (e) => { const b = e.target.closest(".bar"); if (b) { $("#hour").value = b.dataset.h; render(); } };
+  }
+
+  // ---------------- model section charts ----------------
+  function renderCharts() {
+    const R = RESULTS, el = document.getElementById("charts");
+    if (!R || !el) return;
+    const maxM = Math.max(...R.regression.map((r) => r.mae_bad));
+    const regRows = (key) => R.regression.map((r) => {
+      const v = r[key];
+      return `<div class="hrow ${r.key === "lgbm_te_wxnow_l1" ? "hi" : ""}"><span class="hl">${r.label}</span>
+        <span class="htrack"><span class="hbar" style="width:${(v / maxM) * 100}%"></span></span><span class="hv">${v.toFixed(1)}</span></div>`;
+    }).join("");
+    const imp = R.importance.map((r) => `<div class="hrow"><span class="hl">${r.label}</span>
+        <span class="htrack"><span class="hbar" style="width:${(r.pct / R.importance[0].pct) * 100}%"></span></span><span class="hv">${r.pct.toFixed(0)}%</span></div>`).join("");
+    // calibration: predicted vs observed P(>=60), deciles
+    const W = 300, H = 220, P = 34, mx = 0.3;
+    const sx = (v) => P + (v / mx) * (W - P - 10), sy = (v) => H - P - (v / mx) * (H - P - 10);
+    const pts = R.calibration.map((d) => `${sx(d.p).toFixed(1)},${sy(d.o).toFixed(1)}`).join(" ");
+    const ticks = [0, 0.1, 0.2, 0.3];
+    const cal = `<svg viewBox="0 0 ${W} ${H}" class="cal">
+      ${ticks.map((t) => `<line x1="${sx(0)}" x2="${sx(mx)}" y1="${sy(t)}" y2="${sy(t)}" class="grid"/>
+        <text x="${P - 6}" y="${sy(t) + 4}" text-anchor="end">${t * 100}%</text>
+        <text x="${sx(t)}" y="${H - P + 16}" text-anchor="middle">${t * 100}%</text>`).join("")}
+      <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(mx)}" y2="${sy(mx)}" class="diag"/>
+      <polyline points="${pts}" class="calline"/>
+      ${R.calibration.map((d) => `<circle cx="${sx(d.p)}" cy="${sy(d.o)}" r="3.5" class="caldot"><title>Predicted ${(d.p * 100).toFixed(1)}% · observed ${(d.o * 100).toFixed(1)}%</title></circle>`).join("")}
+      <text x="${(W + P) / 2}" y="${H - 2}" text-anchor="middle" class="axl">predicted probability</text>
+    </svg>`;
+    el.innerHTML = `
+      <div class="chart">
+        <div class="ch-title">Test MAE by model <span class="seg"><button class="on" data-k="mae">All flights</button><button data-k="mae_bad">Bad weather</button></span></div>
+        <div class="hbars" id="reg">${regRows("mae")}</div>
+        <div class="ch-note">Minutes, lower is better. 2026 test set, ${(R.test_rows / 1e6).toFixed(1)}M flights. Bad weather = thunderstorm, snow or visibility under 1 mile at either airport.</div>
+      </div>
+      <div class="chart">
+        <div class="ch-title">Is the 60+ min probability honest?</div>
+        ${cal}
+        <div class="ch-note">Each dot is a tenth of test flights, grouped by predicted risk. Dots near the diagonal mean a predicted 20% really happens about 20% of the time.</div>
+      </div>
+      <div class="chart">
+        <div class="ch-title">What the delay model relies on</div>
+        <div class="hbars">${imp}</div>
+        <div class="ch-note">Share of total split gain in the LightGBM delay model, grouped by feature family.</div>
+      </div>`;
+    el.querySelector(".seg").onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      el.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
+      document.getElementById("reg").innerHTML = regRows(b.dataset.k);
+    };
   }
 
   // ---------------- map ----------------
