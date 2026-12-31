@@ -64,5 +64,13 @@
 <script src="engine.js"></script>
 <script src="sky.js"></script>
 <script src="main.js"></script>
+<!-- visit counts, no cookies: https://flightcast.goatcounter.com -->
+<script>
+  window.goatcounter = { path: () => location.pathname };
+  document.getElementById("ask").addEventListener("submit", () => {
+    if (window.goatcounter.count) window.goatcounter.count({ path: "asked-forecast", title: "Asked for a forecast", event: true });
+  });
+</script>
+<script data-goatcounter="https://flightcast.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </body>
 </html>
