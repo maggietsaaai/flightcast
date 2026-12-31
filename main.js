@@ -212,11 +212,12 @@
     if (D && !D.routes[`${from}-${to}`]) return false;
     Object.assign(S, { from, to, date, sel: q.get("flight"), wxO: wx("dep"), wxD: wx("arr"), chose: q.has("dep") || q.has("arr") }); S.wxA = S.wxO; return true;
   }
+  const asked = () => new URLSearchParams(location.search).has("from");   // ignore ?utm_source, ?fbclid and other tracking tags
   function open() {                                             // show whatever the address says
     if (read()) { fill(); tell(true); link(); return; }
-    if (location.search) { Object.assign(S, { from: "ORD", to: "LGA" }); fill(); $("msg").textContent = "That link doesn't work any more. Ask again here."; S.told = false; link(); }
+    if (asked()) { Object.assign(S, { from: "ORD", to: "LGA" }); fill(); $("msg").textContent = "That link doesn't work any more. Ask again here."; S.told = false; link(); }
   }
-  addEventListener("popstate", () => { if (!D) return; if (location.search) open(); else if (S.told) again(); });
+  addEventListener("popstate", () => { if (!D) return; if (asked()) open(); else if (S.told) again(); });
 
   /* ---------- start ---------- */
   if (location.search && read()) $("msg").textContent = "One moment, the forecast is still loading.";
@@ -226,7 +227,7 @@
     M_DELAY = a; M_RISK = b; CLIMATE = c; d.flights = f.flights; D = d; D.vidx = {};
     for (const k of ["carrier", "origin", "dest"]) D.vidx[k] = Object.fromEntries(D.vocab[k].map((v, i) => [v, i]));
     D.list = Object.entries(D.airports).map(([code, a]) => ({ code, ...a, hay: haystack(code, a) })).sort((x, y) => y.n - x.n);
-    if (location.search) open(); else fill(); if (busy) $("ask").requestSubmit();
+    if (asked()) open(); else fill(); if (busy) $("ask").requestSubmit();
   }).catch((e) => { console.error(e); $("msg").textContent = "The forecast didn't load. Refresh the page to try again."; });
   window.__sky = { S, tell };                                   // used by the screenshot tests
 }
